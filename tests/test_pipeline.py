@@ -185,3 +185,27 @@ def test_threads_sharing_one_app_take_turns_on_the_index_lock(tmp_path):
     for thread in threads:
         thread.join()
     assert inside == []
+
+
+def test_interrupted_save_is_still_seen_by_other_processes(
+    tmp_path, pdf_bytes, html_bytes, monkeypatch
+):
+    from rag_app.store import VectorStore
+
+    web = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    cli = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    pdf = web.ingest_bytes(pdf_bytes, "landmarks.pdf")
+
+    def crash(self, keep):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(VectorStore, "_remove_stale_vectors", crash)
+    with pytest.raises(KeyboardInterrupt):
+        cli.ingest_bytes(html_bytes, "solar.html")
+    monkeypatch.undo()
+    assert len(web.documents()) == 2
+    web.remove(pdf.doc_id)
+    fresh = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    assert [info["source"] for info in fresh.documents().values()] == ["solar.html"]
+    assert len(fresh.store.chunks) == len(fresh.store.vectors)
+    assert len(list(tmp_path.glob("vectors*.npy"))) == 1

@@ -43,10 +43,6 @@ class VectorStore:
         return self.directory / "index.json"
 
     @property
-    def _vectors_path(self) -> Path:
-        return self.directory / "vectors.npy"
-
-    @property
     def _revision_path(self) -> Path:
         return self.directory / "revision"
 
@@ -97,8 +93,9 @@ class VectorStore:
             )
         self.chunks = [Chunk(**item) for item in meta["chunks"]]
         self.documents = meta.get("documents", {})
-        if self.chunks and self._vectors_path.is_file():
-            self.vectors = np.load(self._vectors_path)
+        vectors_file = meta.get("vectors", "vectors.npy")
+        if self.chunks and vectors_file and (self.directory / vectors_file).is_file():
+            self.vectors = np.load(self.directory / vectors_file)
 
     def _write_atomic(self, path: Path, text: str) -> None:
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
@@ -110,18 +107,28 @@ class VectorStore:
             self._save()
 
     def _save(self) -> None:
+        # Publish the new revision first and give each revision its own vectors file, so a save
+        # interrupted at any point leaves a consistent index that other processes reload.
+        revision = uuid.uuid4().hex
+        self._write_atomic(self._revision_path, revision)
+        vectors_file = None
+        if self.vectors is not None and len(self.chunks):
+            vectors_file = f"vectors-{revision}.npy"
+            np.save(self.directory / vectors_file, self.vectors)
         meta = {
             "embedder": self.embedder_name,
             "documents": self.documents,
             "chunks": [asdict(chunk) for chunk in self.chunks],
+            "vectors": vectors_file,
         }
-        if self.vectors is not None and len(self.chunks):
-            np.save(self._vectors_path, self.vectors)
-        elif self._vectors_path.exists():
-            self._vectors_path.unlink()
         self._write_atomic(self._meta_path, json.dumps(meta))
-        self._revision = uuid.uuid4().hex
-        self._write_atomic(self._revision_path, self._revision)
+        self._revision = revision
+        self._remove_stale_vectors(vectors_file)
+
+    def _remove_stale_vectors(self, keep: str | None) -> None:
+        for path in self.directory.glob("vectors*.npy"):
+            if path.name != keep:
+                path.unlink(missing_ok=True)
 
     def has_document(self, doc_id: str) -> bool:
         return doc_id in self.documents
