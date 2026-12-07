@@ -147,7 +147,7 @@ class RAGApp:
         started = time.perf_counter()
         hits = self.retrieve(question, top_k)
         text = self.generator.generate(question, hits)
-        cited = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
+        cited = {int(n) for n in re.findall(r"(?<!\w)\[(\d+)\]", text)}
         citations = [
             Citation(n, hit.chunk.source, hit.chunk.location, hit.chunk.text, hit.score)
             for n, hit in enumerate(hits, start=1)

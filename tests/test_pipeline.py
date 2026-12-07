@@ -209,3 +209,12 @@ def test_interrupted_save_is_still_seen_by_other_processes(
     assert [info["source"] for info in fresh.documents().values()] == ["solar.html"]
     assert len(fresh.store.chunks) == len(fresh.store.vectors)
     assert len(list(tmp_path.glob("vectors*.npy"))) == 1
+
+
+def test_bracketed_values_in_answers_are_not_citations(tmp_path, pdf_bytes):
+    generator = FakeGenerator("The pool uses workers[2]. [1]")
+    app = RAGApp(HashingEmbedder(), generator, tmp_path, chunk_size=50, chunk_overlap=10)
+    app.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    answer = app.ask("Golden Gate Bridge Eiffel Tower")
+    assert len(generator.seen) == 2
+    assert [c.number for c in answer.citations] == [1]
