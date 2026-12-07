@@ -77,8 +77,12 @@ def local_server():
         def do_GET(self):  # noqa: N802
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
+            if self.path == "/truncated":
+                self.send_header("Content-Length", str(len(body) + 500))
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
+            self.close_connection = True
 
         def log_message(self, *args):
             pass
@@ -99,3 +103,8 @@ def test_redirects_to_non_public_targets_are_refused():
     handler = _PublicRedirectHandler(allow_private=False)
     with pytest.raises(UnsupportedDocumentError):
         handler.redirect_request(None, None, 302, "Found", {}, "http://127.0.0.1/secret")
+
+
+def test_load_url_rejects_truncated_response(local_server):
+    with pytest.raises(UnsupportedDocumentError, match="Incomplete"):
+        load_url(f"{local_server}/truncated", allow_private=True)

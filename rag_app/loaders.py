@@ -147,9 +147,12 @@ def load_url(
     request = urllib.request.Request(url, headers={"User-Agent": "Devin-RAG-App/0.1"})
     with opener.open(request, timeout=timeout) as response:
         content_type = response.headers.get("Content-Type", "")
+        declared = response.headers.get("Content-Length")
         data = response.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise UnsupportedDocumentError(f"{url!r} is larger than {max_bytes} bytes")
+    if declared and declared.isdigit() and len(data) < int(declared):
+        raise UnsupportedDocumentError(f"Incomplete download from {url!r}")
     if "pdf" in content_type or data[:5] == b"%PDF-":
         return load_pdf(data, url)
     return load_html(data, url)
