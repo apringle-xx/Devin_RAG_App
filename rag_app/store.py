@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,8 +16,30 @@ from rag_app.types import Chunk, Hit
 
 try:
     import fcntl
-except ImportError:  # pragma: no cover - Windows has no fcntl; locking is skipped there
+except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
+    import msvcrt
+
+
+def _lock_file(handle) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        return
+    handle.seek(0)  # pragma: no cover - Windows
+    while True:  # pragma: no cover - Windows
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            time.sleep(0.05)
+
+
+def _unlock_file(handle) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        return
+    handle.seek(0)  # pragma: no cover - Windows
+    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)  # pragma: no cover - Windows
 
 
 class EmbedderMismatchError(RuntimeError):
@@ -50,7 +73,7 @@ class VectorStore:
     def lock(self) -> Iterator[None]:
         """Re-entrant lock shared by threads (web sessions) and processes (web app and CLI)."""
         with self._thread_lock:
-            if self._lock_depth or fcntl is None:
+            if self._lock_depth:
                 self._lock_depth += 1
                 try:
                     yield
@@ -58,14 +81,14 @@ class VectorStore:
                     self._lock_depth -= 1
                 return
             self.directory.mkdir(parents=True, exist_ok=True)
-            with open(self.directory / ".lock", "a") as handle:
-                fcntl.flock(handle, fcntl.LOCK_EX)
+            with open(self.directory / ".lock", "a+") as handle:
+                _lock_file(handle)
                 self._lock_depth += 1
                 try:
                     yield
                 finally:
                     self._lock_depth -= 1
-                    fcntl.flock(handle, fcntl.LOCK_UN)
+                    _unlock_file(handle)
 
     def _disk_revision(self) -> str | None:
         try:
