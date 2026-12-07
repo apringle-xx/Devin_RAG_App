@@ -222,13 +222,24 @@ def test_saves_keep_unrelated_vector_files(tmp_path, pdf_bytes):
     assert backup.read_bytes() == b"keep me"
 
 
-def test_bracketed_values_in_answers_are_not_citations(tmp_path, pdf_bytes):
+def test_bracketed_values_in_answers_are_not_citations(tmp_path):
+    from rag_app.types import Section
+
     generator = FakeGenerator("The pool uses workers[2]. [1]")
+    app = RAGApp(HashingEmbedder(), generator, tmp_path)
+    app._ingest_sections([Section("The pool uses workers[2].", "a", "doc")], "a", "a")
+    app._ingest_sections([Section("Pool sizes are tuned per host.", "b", "doc")], "b", "b")
+    answer = app.ask("What does the pool use?")
+    assert len(generator.seen) == 2
+    assert [c.number for c in answer.citations] == [1]
+
+
+def test_citation_attached_to_a_word_is_kept(tmp_path, pdf_bytes):
+    generator = FakeGenerator("It opened in 1937[2].")
     app = RAGApp(HashingEmbedder(), generator, tmp_path, chunk_size=50, chunk_overlap=10)
     app.ingest_bytes(pdf_bytes, "landmarks.pdf")
     answer = app.ask("Golden Gate Bridge Eiffel Tower")
-    assert len(generator.seen) == 2
-    assert [c.number for c in answer.citations] == [1]
+    assert [c.number for c in answer.citations] == [2]
 
 
 def test_failed_vector_save_removes_partial_file(tmp_path, pdf_bytes, monkeypatch):

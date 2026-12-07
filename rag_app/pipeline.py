@@ -147,7 +147,7 @@ class RAGApp:
         started = time.perf_counter()
         hits = self.retrieve(question, top_k)
         text = self.generator.generate(question, hits)
-        cited = {int(n) for n in re.findall(r"(?<!\w)\[(\d+)\]", text)}
+        cited = _cited_numbers(text, hits)
         citations = [
             Citation(n, hit.chunk.source, hit.chunk.location, hit.chunk.text, hit.score)
             for n, hit in enumerate(hits, start=1)
@@ -155,3 +155,13 @@ class RAGApp:
         ]
         latency = (time.perf_counter() - started) * 1000
         return Answer(question=question, text=text, citations=citations, latency_ms=latency)
+
+
+def _cited_numbers(text: str, hits: list[Hit]) -> set[int]:
+    """Numbers of `[n]` markers, skipping values such as `workers[2]` copied from a passage."""
+    cited = set()
+    for match in re.finditer(r"(\w*)\[(\d+)\]", text):
+        if match.group(1) and any(match.group(0) in hit.chunk.text for hit in hits):
+            continue
+        cited.add(int(match.group(2)))
+    return cited
