@@ -81,19 +81,30 @@ class RAGApp:
         return "offline" if isinstance(self.generator, ExtractiveGenerator) else "openai"
 
     def documents(self) -> dict[str, dict[str, object]]:
-        self.store.refresh()
-        return dict(self.store.documents)
+        with self.store.lock():
+            self.store.refresh()
+            return dict(self.store.documents)
 
-    def _ingest_sections(self, sections: list[Section], source: str, doc_id: str) -> IngestResult:
-        self.store.refresh()
-        if self.store.has_document(doc_id):
-            return IngestResult(doc_id, source, int(self.store.documents[doc_id]["chunks"]), True)
+    def _ingest_sections(
+        self, sections: list[Section], source: str, doc_id: str, replace_source: bool = False
+    ) -> IngestResult:
+        existing = self.documents().get(doc_id)
+        if existing:
+            return IngestResult(doc_id, source, int(existing["chunks"]), True)
         chunks = chunk_sections(sections, doc_id, self.chunk_size, self.chunk_overlap)
         if not chunks:
             raise ValueError(f"No extractable text found in {source!r}")
         vectors = self.embedder.embed([chunk.text for chunk in chunks])
-        self.store.add(doc_id, {"source": source}, chunks, vectors)
-        self.store.save()
+        with self.store.lock():
+            self.store.refresh()
+            if self.store.has_document(doc_id):
+                return IngestResult(doc_id, source, len(chunks), True)
+            self.store.add(doc_id, {"source": source}, chunks, vectors)
+            if replace_source:
+                for old_id, info in list(self.store.documents.items()):
+                    if info["source"] == source and old_id != doc_id:
+                        self.store.remove(old_id)
+            self.store.save()
         return IngestResult(doc_id, source, len(chunks))
 
     def ingest_bytes(self, data: bytes, name: str) -> IngestResult:
@@ -108,31 +119,26 @@ class RAGApp:
         sections = load_url(url)
         content = "\n".join(section.text for section in sections).encode()
         doc_id = hashlib.sha256(url.encode() + content).hexdigest()[:16]
-        result = self._ingest_sections(sections, url, doc_id)
-        stale = [
-            d for d, info in self.store.documents.items() if info["source"] == url and d != doc_id
-        ]
-        for old_id in stale:
-            self.store.remove(old_id)
-        if stale:
-            self.store.save()
-        return result
+        return self._ingest_sections(sections, url, doc_id, replace_source=True)
 
     def remove(self, doc_id: str) -> bool:
-        self.store.refresh()
-        removed = self.store.remove(doc_id)
-        if removed:
-            self.store.save()
+        with self.store.lock():
+            self.store.refresh()
+            removed = self.store.remove(doc_id)
+            if removed:
+                self.store.save()
         return removed
 
     def clear(self) -> None:
-        self.store.clear()
-        self.store.save()
+        with self.store.lock():
+            self.store.clear()
+            self.store.save()
 
     def retrieve(self, question: str, top_k: int | None = None) -> list[Hit]:
-        self.store.refresh()
         query = self.embedder.embed([question])[0]
-        return self.store.search(query, top_k or self.top_k)
+        with self.store.lock():
+            self.store.refresh()
+            return self.store.search(query, top_k or self.top_k)
 
     def ask(self, question: str, top_k: int | None = None) -> Answer:
         question = question.strip()

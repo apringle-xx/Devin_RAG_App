@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 import json
+import os
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 
 from rag_app.types import Chunk, Hit
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows has no fcntl; locking is skipped there
+    fcntl = None  # type: ignore[assignment]
 
 
 class EmbedderMismatchError(RuntimeError):
@@ -22,8 +31,10 @@ class VectorStore:
         self.chunks: list[Chunk] = []
         self.vectors: np.ndarray | None = None
         self.documents: dict[str, dict[str, object]] = {}
-        self._mtime: int | None = None
-        self._load()
+        self._revision: str | None = None
+        self._lock_depth = 0
+        with self.lock():
+            self._load()
 
     @property
     def _meta_path(self) -> Path:
@@ -33,21 +44,46 @@ class VectorStore:
     def _vectors_path(self) -> Path:
         return self.directory / "vectors.npy"
 
-    def _disk_mtime(self) -> int | None:
+    @property
+    def _revision_path(self) -> Path:
+        return self.directory / "revision"
+
+    @contextmanager
+    def lock(self) -> Iterator[None]:
+        """Exclusive inter-process lock so the web app and CLI never interleave reads and writes."""
+        if self._lock_depth or fcntl is None:
+            self._lock_depth += 1
+            try:
+                yield
+            finally:
+                self._lock_depth -= 1
+            return
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with open(self.directory / ".lock", "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self._lock_depth += 1
+            try:
+                yield
+            finally:
+                self._lock_depth -= 1
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+    def _disk_revision(self) -> str | None:
         try:
-            return self._meta_path.stat().st_mtime_ns
+            return self._revision_path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return None
 
     def refresh(self) -> None:
-        """Reload if another process (e.g. the CLI) changed the index since we last read it."""
-        if self._disk_mtime() != self._mtime:
-            self.clear()
-            self._load()
+        """Reload if another process (e.g. the CLI) saved the index since we last read it."""
+        with self.lock():
+            if self._disk_revision() != self._revision:
+                self.clear()
+                self._load()
 
     def _load(self) -> None:
-        self._mtime = self._disk_mtime()
-        if self._mtime is None:
+        self._revision = self._disk_revision()
+        if not self._meta_path.is_file():
             return
         meta = json.loads(self._meta_path.read_text(encoding="utf-8"))
         if meta.get("embedder") != self.embedder_name:
@@ -61,8 +97,16 @@ class VectorStore:
         if self.chunks and self._vectors_path.is_file():
             self.vectors = np.load(self._vectors_path)
 
+    def _write_atomic(self, path: Path, text: str) -> None:
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+
     def save(self) -> None:
-        self.directory.mkdir(parents=True, exist_ok=True)
+        with self.lock():
+            self._save()
+
+    def _save(self) -> None:
         meta = {
             "embedder": self.embedder_name,
             "documents": self.documents,
@@ -72,10 +116,9 @@ class VectorStore:
             np.save(self._vectors_path, self.vectors)
         elif self._vectors_path.exists():
             self._vectors_path.unlink()
-        tmp = self._meta_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(meta), encoding="utf-8")
-        tmp.replace(self._meta_path)
-        self._mtime = self._disk_mtime()
+        self._write_atomic(self._meta_path, json.dumps(meta))
+        self._revision = uuid.uuid4().hex
+        self._write_atomic(self._revision_path, self._revision)
 
     def has_document(self, doc_id: str) -> bool:
         return doc_id in self.documents

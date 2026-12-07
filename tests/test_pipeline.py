@@ -130,3 +130,25 @@ def test_long_lived_app_sees_changes_made_by_another_process(tmp_path, pdf_bytes
     cli.remove(pdf.doc_id)
     assert list(web.documents()) == [html.doc_id]
     assert list(cli.documents()) == [html.doc_id]
+
+
+def test_concurrent_writers_keep_every_document(tmp_path):
+    import threading
+
+    from rag_app.types import Section
+
+    apps = [RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path) for _ in range(4)]
+
+    def ingest(index: int) -> None:
+        for n in range(5):
+            text = f"Document {index}-{n} mentions topic{index}x{n}."
+            apps[index]._ingest_sections([Section(text, "f.html", "document")], "f", f"{index}-{n}")
+
+    threads = [threading.Thread(target=ingest, args=(i,)) for i in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    fresh = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    assert len(fresh.documents()) == 20
+    assert len(fresh.store.chunks) == len(fresh.store.vectors) == 20
