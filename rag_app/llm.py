@@ -79,7 +79,7 @@ class ExtractiveGenerator:
             return NO_ANSWER
         candidates: list[tuple[float, int, str]] = []
         for n, hit in enumerate(hits, start=1):
-            text = re.sub(r"\s*\[\d+\]", "", hit.chunk.text)
+            text = re.sub(r"\s*(?<!\w)\[\d+\]", "", hit.chunk.text)
             for sentence in re.split(r"(?<=[.!?])\s+", text):
                 tokens = tokenize(sentence)
                 if len(tokens) < 4:

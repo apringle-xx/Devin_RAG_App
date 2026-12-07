@@ -121,6 +121,17 @@ def test_extractive_answer_drops_document_reference_markers(tmp_path):
     assert [c.number for c in answer.citations] == [1]
 
 
+def test_extractive_answer_keeps_bracketed_values(tmp_path):
+    from rag_app.types import Section
+
+    app = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    app._ingest_sections(
+        [Section("The pool size is set by workers[4].[3]", "a.html", "document")], "a.html", "d"
+    )
+    answer = app.ask("What sets the pool size?")
+    assert answer.text == "The pool size is set by workers[4]. [1]"
+
+
 def test_long_lived_app_sees_changes_made_by_another_process(tmp_path, pdf_bytes, html_bytes):
     web = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
     cli = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
