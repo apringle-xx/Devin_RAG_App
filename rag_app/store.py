@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -19,6 +20,8 @@ try:
 except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
     import msvcrt
+
+_VECTORS_FILE = re.compile(r"vectors(-[0-9a-f]{32})?\.npy")
 
 
 def _lock_file(handle) -> None:
@@ -150,7 +153,7 @@ class VectorStore:
 
     def _remove_stale_vectors(self, keep: str | None) -> None:
         for path in self.directory.glob("vectors*.npy"):
-            if path.name != keep:
+            if path.name != keep and _VECTORS_FILE.fullmatch(path.name):
                 path.unlink(missing_ok=True)
 
     def has_document(self, doc_id: str) -> bool:

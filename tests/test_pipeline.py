@@ -211,6 +211,15 @@ def test_interrupted_save_is_still_seen_by_other_processes(
     assert len(list(tmp_path.glob("vectors*.npy"))) == 1
 
 
+def test_saves_keep_unrelated_vector_files(tmp_path, pdf_bytes):
+    backup = tmp_path / "vectors-backup.npy"
+    backup.write_bytes(b"keep me")
+    app = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    doc = app.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    app.remove(doc.doc_id)
+    assert backup.read_bytes() == b"keep me"
+
+
 def test_bracketed_values_in_answers_are_not_citations(tmp_path, pdf_bytes):
     generator = FakeGenerator("The pool uses workers[2]. [1]")
     app = RAGApp(HashingEmbedder(), generator, tmp_path, chunk_size=50, chunk_overlap=10)
