@@ -39,6 +39,10 @@ streamlit run app.py
 Upload PDFs/HTML files (or paste a URL) in the sidebar, click **Index**, then ask questions in the
 chat. Each answer shows its sources and latency.
 
+The web UI is a single-user local tool: everyone who can open it shares one document library
+(`RAG_DATA_DIR`). Don't expose it to untrusted users; run separate instances with different
+`RAG_DATA_DIR` values if people need private libraries.
+
 ## CLI
 
 ```bash
