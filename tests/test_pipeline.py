@@ -107,3 +107,15 @@ def test_reindexing_changed_url_replaces_old_version(rag, monkeypatch):
     assert first.doc_id != second.doc_id
     assert list(rag.documents()) == [second.doc_id]
     assert "10am" in rag.ask("When does the office open?").text
+
+
+def test_extractive_answer_drops_document_reference_markers(tmp_path):
+    from rag_app.types import Section
+
+    app = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    app._ingest_sections(
+        [Section("The bridge was painted orange in 1937 [2].", "a.html", "document")], "a.html", "d"
+    )
+    answer = app.ask("What color was the bridge painted?")
+    assert answer.text == "The bridge was painted orange in 1937. [1]"
+    assert [c.number for c in answer.citations] == [1]
