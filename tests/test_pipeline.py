@@ -119,3 +119,14 @@ def test_extractive_answer_drops_document_reference_markers(tmp_path):
     answer = app.ask("What color was the bridge painted?")
     assert answer.text == "The bridge was painted orange in 1937. [1]"
     assert [c.number for c in answer.citations] == [1]
+
+
+def test_long_lived_app_sees_changes_made_by_another_process(tmp_path, pdf_bytes, html_bytes):
+    web = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    cli = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    pdf = cli.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    assert list(web.documents()) == [pdf.doc_id]
+    html = web.ingest_bytes(html_bytes, "solar.html")
+    cli.remove(pdf.doc_id)
+    assert list(web.documents()) == [html.doc_id]
+    assert list(cli.documents()) == [html.doc_id]

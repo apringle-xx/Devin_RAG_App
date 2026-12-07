@@ -81,9 +81,11 @@ class RAGApp:
         return "offline" if isinstance(self.generator, ExtractiveGenerator) else "openai"
 
     def documents(self) -> dict[str, dict[str, object]]:
+        self.store.refresh()
         return dict(self.store.documents)
 
     def _ingest_sections(self, sections: list[Section], source: str, doc_id: str) -> IngestResult:
+        self.store.refresh()
         if self.store.has_document(doc_id):
             return IngestResult(doc_id, source, int(self.store.documents[doc_id]["chunks"]), True)
         chunks = chunk_sections(sections, doc_id, self.chunk_size, self.chunk_overlap)
@@ -117,6 +119,7 @@ class RAGApp:
         return result
 
     def remove(self, doc_id: str) -> bool:
+        self.store.refresh()
         removed = self.store.remove(doc_id)
         if removed:
             self.store.save()
@@ -127,6 +130,7 @@ class RAGApp:
         self.store.save()
 
     def retrieve(self, question: str, top_k: int | None = None) -> list[Hit]:
+        self.store.refresh()
         query = self.embedder.embed([question])[0]
         return self.store.search(query, top_k or self.top_k)
 

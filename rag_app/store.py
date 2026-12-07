@@ -22,6 +22,7 @@ class VectorStore:
         self.chunks: list[Chunk] = []
         self.vectors: np.ndarray | None = None
         self.documents: dict[str, dict[str, object]] = {}
+        self._mtime: int | None = None
         self._load()
 
     @property
@@ -32,8 +33,21 @@ class VectorStore:
     def _vectors_path(self) -> Path:
         return self.directory / "vectors.npy"
 
+    def _disk_mtime(self) -> int | None:
+        try:
+            return self._meta_path.stat().st_mtime_ns
+        except FileNotFoundError:
+            return None
+
+    def refresh(self) -> None:
+        """Reload if another process (e.g. the CLI) changed the index since we last read it."""
+        if self._disk_mtime() != self._mtime:
+            self.clear()
+            self._load()
+
     def _load(self) -> None:
-        if not self._meta_path.is_file():
+        self._mtime = self._disk_mtime()
+        if self._mtime is None:
             return
         meta = json.loads(self._meta_path.read_text(encoding="utf-8"))
         if meta.get("embedder") != self.embedder_name:
@@ -54,11 +68,14 @@ class VectorStore:
             "documents": self.documents,
             "chunks": [asdict(chunk) for chunk in self.chunks],
         }
-        self._meta_path.write_text(json.dumps(meta), encoding="utf-8")
         if self.vectors is not None and len(self.chunks):
             np.save(self._vectors_path, self.vectors)
         elif self._vectors_path.exists():
             self._vectors_path.unlink()
+        tmp = self._meta_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(meta), encoding="utf-8")
+        tmp.replace(self._meta_path)
+        self._mtime = self._disk_mtime()
 
     def has_document(self, doc_id: str) -> bool:
         return doc_id in self.documents
