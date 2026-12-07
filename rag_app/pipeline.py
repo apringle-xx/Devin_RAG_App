@@ -106,7 +106,15 @@ class RAGApp:
         sections = load_url(url)
         content = "\n".join(section.text for section in sections).encode()
         doc_id = hashlib.sha256(url.encode() + content).hexdigest()[:16]
-        return self._ingest_sections(sections, url, doc_id)
+        result = self._ingest_sections(sections, url, doc_id)
+        stale = [
+            d for d, info in self.store.documents.items() if info["source"] == url and d != doc_id
+        ]
+        for old_id in stale:
+            self.store.remove(old_id)
+        if stale:
+            self.store.save()
+        return result
 
     def remove(self, doc_id: str) -> bool:
         removed = self.store.remove(doc_id)

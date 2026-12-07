@@ -93,3 +93,17 @@ def test_only_cited_passages_are_returned(tmp_path, pdf_bytes):
     answer = app.ask("Golden Gate Bridge Eiffel Tower")
     assert len(generator.seen) == 2
     assert [c.number for c in answer.citations] == [2]
+
+
+def test_reindexing_changed_url_replaces_old_version(rag, monkeypatch):
+    from rag_app import pipeline
+    from rag_app.types import Section
+
+    page = {"text": "The office opens at 9am."}
+    monkeypatch.setattr(pipeline, "load_url", lambda url: [Section(page["text"], url, "document")])
+    first = rag.ingest_url("https://example.com/hours")
+    page["text"] = "The office opens at 10am."
+    second = rag.ingest_url("https://example.com/hours")
+    assert first.doc_id != second.doc_id
+    assert list(rag.documents()) == [second.doc_id]
+    assert "10am" in rag.ask("When does the office open?").text
