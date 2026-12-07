@@ -1,0 +1,95 @@
+import numpy as np
+import pytest
+
+from rag_app.embeddings import HashingEmbedder
+from rag_app.llm import NO_ANSWER, ExtractiveGenerator, format_context
+from rag_app.pipeline import RAGApp
+from rag_app.store import EmbedderMismatchError, VectorStore
+
+
+def test_answers_from_pdf_with_page_citation(rag, pdf_bytes):
+    rag.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    answer = rag.ask("When did the Golden Gate Bridge open?")
+    assert "1937" in answer.text
+    assert answer.citations[0].source == "landmarks.pdf"
+    assert answer.citations[0].location == "page 2"
+
+
+def test_answers_from_html_with_section_citation(rag, html_bytes, pdf_bytes):
+    rag.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    rag.ingest_bytes(html_bytes, "solar.html")
+    answer = rag.ask("How often should solar panels be cleaned?")
+    assert "twice a year" in answer.text
+    assert {c.source for c in answer.citations} == {"solar.html"}
+
+
+def test_unanswerable_question_returns_no_answer(rag, pdf_bytes):
+    rag.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    assert rag.ask("What is the boiling point of mercury?").text == NO_ANSWER
+
+
+def test_empty_index_and_empty_question(rag):
+    assert rag.ask("Anything?").text == NO_ANSWER
+    with pytest.raises(ValueError):
+        rag.ask("   ")
+
+
+def test_duplicate_ingest_is_skipped_and_index_persists(rag, pdf_bytes, tmp_path):
+    first = rag.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    second = rag.ingest_bytes(pdf_bytes, "copy.pdf")
+    assert second.skipped and second.doc_id == first.doc_id
+    reloaded = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path / "index")
+    assert list(reloaded.documents()) == [first.doc_id]
+    assert "1889" in reloaded.ask("When was the Eiffel Tower completed?").text
+
+
+def test_remove_and_clear(rag, pdf_bytes, html_bytes):
+    pdf = rag.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    rag.ingest_bytes(html_bytes, "solar.html")
+    assert rag.remove(pdf.doc_id)
+    assert not rag.remove(pdf.doc_id)
+    assert all(c.source == "solar.html" for c in rag.store.chunks)
+    rag.clear()
+    assert rag.documents() == {}
+
+
+def test_store_rejects_index_from_different_embedder(tmp_path):
+    store = VectorStore(tmp_path, "hashing-1024")
+    store.documents["d"] = {"source": "x", "chunks": 0}
+    store.save()
+    with pytest.raises(EmbedderMismatchError):
+        VectorStore(tmp_path, "openai-text-embedding-3-small")
+
+
+def test_hashing_embedder_is_normalized_and_deterministic():
+    embedder = HashingEmbedder(dim=64)
+    a, b = embedder.embed(["solar panels", "solar panels"])
+    assert np.allclose(a, b)
+    assert np.isclose(np.linalg.norm(a), 1.0)
+
+
+def test_context_marks_source_and_location(rag, pdf_bytes):
+    rag.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    context = format_context(rag.retrieve("Eiffel Tower"))
+    assert context.startswith("[1] (source: landmarks.pdf, page 1)")
+
+
+class FakeGenerator:
+    name = "fake"
+
+    def __init__(self, reply: str) -> None:
+        self.reply = reply
+        self.seen = None
+
+    def generate(self, question, hits):
+        self.seen = hits
+        return self.reply
+
+
+def test_only_cited_passages_are_returned(tmp_path, pdf_bytes):
+    generator = FakeGenerator("It opened in 1937 [2].")
+    app = RAGApp(HashingEmbedder(), generator, tmp_path, chunk_size=50, chunk_overlap=10)
+    app.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    answer = app.ask("Golden Gate Bridge Eiffel Tower")
+    assert len(generator.seen) == 2
+    assert [c.number for c in answer.citations] == [2]
