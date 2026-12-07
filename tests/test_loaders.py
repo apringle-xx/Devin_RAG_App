@@ -33,3 +33,13 @@ def test_load_bytes_rejects_unsupported_type():
 def test_load_pdf_rejects_corrupt_file():
     with pytest.raises(UnsupportedDocumentError):
         load_pdf(b"%PDF-1.4 garbage", "broken.pdf")
+
+
+def test_load_html_keeps_div_text_and_nested_headings():
+    html = b"""<body><h1>Intro</h1><div>Facts live in a div.</div>
+    <section><div><h2>Nested</h2><span>Nested detail.</span></div></section></body>"""
+    sections = load_html(html, "page.html")
+    assert [(s.location, s.text) for s in sections] == [
+        ("section 'Intro'", "Intro. Facts live in a div."),
+        ("section 'Nested'", "Nested. Nested detail."),
+    ]

@@ -5,14 +5,13 @@ import re
 import urllib.request
 from pathlib import Path
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString, Tag
 from pypdf import PdfReader
 
 from rag_app.types import Section
 
 SUPPORTED_EXTENSIONS = {".pdf", ".html", ".htm"}
 _HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"]
-_BLOCKS = _HEADINGS + ["p", "li", "pre", "blockquote", "td", "th", "dt", "dd"]
 _NOISE_TAGS = ["script", "style", "noscript", "template", "svg", "nav", "footer", "aside", "form"]
 _NOISE_ATTR = re.compile(
     r"(^|[-_])(reflist|references|navbox|sidebar|footer|cookie|banner|editsection|toc|menu)"
@@ -68,19 +67,15 @@ def load_html(data: bytes | str, source: str) -> list[Section]:
             sections.append(Section(text=text, source=source, location=f"section '{heading}'"))
         buffer.clear()
 
-    blocks = root.find_all(_BLOCKS)
-    for block in blocks:
-        if block.find_parent(_BLOCKS):
-            continue
-        text = _normalize(block.get_text(" "))
-        if not text:
-            continue
-        if block.name in _HEADINGS:
-            flush()
-            heading = text
-            buffer.append(text if text[-1] in ".!?:" else f"{text}.")
-        else:
-            buffer.append(text)
+    for node in root.descendants:
+        if isinstance(node, Tag) and node.name in _HEADINGS:
+            text = _normalize(node.get_text(" "))
+            if text:
+                flush()
+                heading = text
+                buffer.append(text if text[-1] in ".!?:" else f"{text}.")
+        elif type(node) is NavigableString and not node.find_parent(_HEADINGS):
+            buffer.append(str(node))
     flush()
 
     if not sections:
