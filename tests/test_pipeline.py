@@ -163,3 +163,25 @@ def test_concurrent_writers_keep_every_document(tmp_path):
     fresh = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
     assert len(fresh.documents()) == 20
     assert len(fresh.store.chunks) == len(fresh.store.vectors) == 20
+
+
+def test_threads_sharing_one_app_take_turns_on_the_index_lock(tmp_path):
+    import threading
+    import time
+
+    app = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    inside = []
+
+    def hold() -> None:
+        with app.store.lock():
+            inside.append(1)
+            time.sleep(0.05)
+            assert len(inside) == 1
+            inside.pop()
+
+    threads = [threading.Thread(target=hold) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert inside == []

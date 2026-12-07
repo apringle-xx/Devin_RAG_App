@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -33,6 +34,7 @@ class VectorStore:
         self.documents: dict[str, dict[str, object]] = {}
         self._revision: str | None = None
         self._lock_depth = 0
+        self._thread_lock = threading.RLock()
         with self.lock():
             self._load()
 
@@ -50,23 +52,24 @@ class VectorStore:
 
     @contextmanager
     def lock(self) -> Iterator[None]:
-        """Exclusive inter-process lock so the web app and CLI never interleave reads and writes."""
-        if self._lock_depth or fcntl is None:
-            self._lock_depth += 1
-            try:
-                yield
-            finally:
-                self._lock_depth -= 1
-            return
-        self.directory.mkdir(parents=True, exist_ok=True)
-        with open(self.directory / ".lock", "a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
-            self._lock_depth += 1
-            try:
-                yield
-            finally:
-                self._lock_depth -= 1
-                fcntl.flock(handle, fcntl.LOCK_UN)
+        """Re-entrant lock shared by threads (web sessions) and processes (web app and CLI)."""
+        with self._thread_lock:
+            if self._lock_depth or fcntl is None:
+                self._lock_depth += 1
+                try:
+                    yield
+                finally:
+                    self._lock_depth -= 1
+                return
+            self.directory.mkdir(parents=True, exist_ok=True)
+            with open(self.directory / ".lock", "a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                self._lock_depth += 1
+                try:
+                    yield
+                finally:
+                    self._lock_depth -= 1
+                    fcntl.flock(handle, fcntl.LOCK_UN)
 
     def _disk_revision(self) -> str | None:
         try:
