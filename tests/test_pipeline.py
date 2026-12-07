@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -227,3 +229,17 @@ def test_bracketed_values_in_answers_are_not_citations(tmp_path, pdf_bytes):
     answer = app.ask("Golden Gate Bridge Eiffel Tower")
     assert len(generator.seen) == 2
     assert [c.number for c in answer.citations] == [1]
+
+
+def test_failed_vector_save_removes_partial_file(tmp_path, pdf_bytes, monkeypatch):
+    from rag_app import store
+
+    def disk_full(path, array):
+        Path(path).write_bytes(b"partial")
+        raise OSError(28, "No space left on device")
+
+    app = RAGApp(HashingEmbedder(), ExtractiveGenerator(), tmp_path)
+    monkeypatch.setattr(store.np, "save", disk_full)
+    with pytest.raises(OSError):
+        app.ingest_bytes(pdf_bytes, "landmarks.pdf")
+    assert list(tmp_path.glob("vectors*.npy")) == []

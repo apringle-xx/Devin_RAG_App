@@ -140,7 +140,11 @@ class VectorStore:
         vectors_file = None
         if self.vectors is not None and len(self.chunks):
             vectors_file = f"vectors-{revision}.npy"
-            np.save(self.directory / vectors_file, self.vectors)
+            try:
+                np.save(self.directory / vectors_file, self.vectors)
+            except BaseException:
+                (self.directory / vectors_file).unlink(missing_ok=True)
+                raise
         meta = {
             "embedder": self.embedder_name,
             "documents": self.documents,
