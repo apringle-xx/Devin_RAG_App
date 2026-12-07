@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import io
+import ipaddress
 import re
+import socket
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -101,13 +104,52 @@ def load_path(path: str | Path) -> list[Section]:
     return load_bytes(path.read_bytes(), path.name)
 
 
-def load_url(url: str, timeout: float = 20.0) -> list[Section]:
-    if not url.startswith(("http://", "https://")):
+MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
+
+
+def _ensure_public_url(url: str) -> None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise UnsupportedDocumentError(f"Only http(s) URLs are supported: {url!r}")
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or 0, proto=socket.IPPROTO_TCP)
+    except socket.gaierror as exc:
+        raise UnsupportedDocumentError(f"Could not resolve host in {url!r}") from exc
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not address.is_global:
+            raise UnsupportedDocumentError(f"Refusing to fetch non-public address in {url!r}")
+
+
+class _PublicRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allow_private: bool) -> None:
+        self.allow_private = allow_private
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self.allow_private:
+            _ensure_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def load_url(
+    url: str,
+    timeout: float = 20.0,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
+    allow_private: bool = False,
+) -> list[Section]:
+    """Fetch and parse a PDF or HTML URL. Non-public hosts are refused unless allow_private."""
+    if allow_private:
+        if not url.startswith(("http://", "https://")):
+            raise UnsupportedDocumentError(f"Only http(s) URLs are supported: {url!r}")
+    else:
+        _ensure_public_url(url)
+    opener = urllib.request.build_opener(_PublicRedirectHandler(allow_private))
     request = urllib.request.Request(url, headers={"User-Agent": "Devin-RAG-App/0.1"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+    with opener.open(request, timeout=timeout) as response:
         content_type = response.headers.get("Content-Type", "")
-        data = response.read()
+        data = response.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise UnsupportedDocumentError(f"{url!r} is larger than {max_bytes} bytes")
     if "pdf" in content_type or data[:5] == b"%PDF-":
         return load_pdf(data, url)
     return load_html(data, url)

@@ -1,6 +1,16 @@
+import http.server
+import threading
+
 import pytest
 
-from rag_app.loaders import UnsupportedDocumentError, load_bytes, load_html, load_pdf
+from rag_app.loaders import (
+    UnsupportedDocumentError,
+    _PublicRedirectHandler,
+    load_bytes,
+    load_html,
+    load_pdf,
+    load_url,
+)
 
 
 def test_load_pdf_returns_one_section_per_page(pdf_bytes):
@@ -43,3 +53,49 @@ def test_load_html_keeps_div_text_and_nested_headings():
         ("section 'Intro'", "Intro. Facts live in a div."),
         ("section 'Nested'", "Nested. Nested detail."),
     ]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1/",
+        "http://localhost:8501/",
+        "http://169.254.169.254/latest",
+        "file:///etc/x",
+    ],
+)
+def test_load_url_refuses_non_public_targets(url):
+    with pytest.raises(UnsupportedDocumentError):
+        load_url(url)
+
+
+@pytest.fixture
+def local_server():
+    body = b"<html><body><h1>Big</h1><p>" + b"word " * 1000 + b"</p></body></html>"
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+def test_load_url_enforces_size_limit(local_server):
+    assert load_url(f"{local_server}/", allow_private=True)[0].location == "section 'Big'"
+    with pytest.raises(UnsupportedDocumentError, match="larger than"):
+        load_url(f"{local_server}/", allow_private=True, max_bytes=100)
+
+
+def test_redirects_to_non_public_targets_are_refused():
+    handler = _PublicRedirectHandler(allow_private=False)
+    with pytest.raises(UnsupportedDocumentError):
+        handler.redirect_request(None, None, 302, "Found", {}, "http://127.0.0.1/secret")
