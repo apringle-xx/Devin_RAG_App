@@ -160,7 +160,7 @@ class RAGApp:
 def _cited_numbers(text: str, hits: list[Hit]) -> set[int]:
     """Numbers of `[n]` markers, skipping values such as `workers[2]` copied from a passage."""
     cited = set()
-    for match in re.finditer(r"(\w*)\[(\d+)\]", text):
+    for match in re.finditer(r"(?<!\w)(\w*)\[(\d+)\]", text):
         if match.group(1) and any(match.group(0) in hit.chunk.text for hit in hits):
             continue
         cited.add(int(match.group(2)))

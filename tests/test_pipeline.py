@@ -254,3 +254,14 @@ def test_failed_vector_save_removes_partial_file(tmp_path, pdf_bytes, monkeypatc
     with pytest.raises(OSError):
         app.ingest_bytes(pdf_bytes, "landmarks.pdf")
     assert list(tmp_path.glob("vectors*.npy")) == []
+
+
+def test_citation_parsing_is_fast_on_long_tokens():
+    import time
+
+    from rag_app.pipeline import _cited_numbers
+
+    text = "a" * 50_000 + " [1]"
+    started = time.perf_counter()
+    assert _cited_numbers(text, []) == {1}
+    assert time.perf_counter() - started < 0.5
